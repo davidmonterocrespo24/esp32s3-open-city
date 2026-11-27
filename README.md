@@ -1,20 +1,59 @@
-# Open City (working title) — ESP32-S3 design study
+# Open City (working title) — ESP32-S3
 
-This is a design study for an original open-city action game (drive, carjack,
-shoot) on the ESP32-S3 handheld. The same handheld runs `esp32s3-arcade-3d` and
-the owner's MGS and SOTN ports. The game uses 2.5D rendering.
+An original open-city action game (drive, carjack, shoot) for the ESP32-S3
+handheld. The same handheld runs `esp32s3-arcade-3d` and the owner's MGS and
+SOTN ports. The game uses 2.5D rendering.
 
-**Status:** design only, no code yet.
+**Status:** stages 1 to 3 of the roadmap are done.
+
+- Stage 1: a generated city in 2.5D, and the player walking through it in third person.
+- Stage 2: get into parked cars and drive them, and traffic that keeps to its lanes and turns at junctions.
+- Stage 3: pedestrians, pulling drivers out of cars, a pistol that aims itself, and police with up to three wanted stars, ending in BUSTED or WASTED.
+
+**Docs:**
 
 - [docs/00-initial-analysis.md](docs/00-initial-analysis.md) is the first analysis: verdict, engine choice, rendering approach, assets without Blender, microSD use, controls, demo scope and roadmap.
-- More detailed, source-checked pages are still being written and will be added to `docs/`:
-  - hardware budgets;
-  - engines and licensing;
-  - rendering;
-  - characters and vehicles;
-  - asset pipeline;
-  - memory, storage and toolchain;
-  - gameplay;
-  - controls;
-  - roadmap;
-  - legal.
+- [docs/stage-1-engine.md](docs/stage-1-engine.md) covers the engine as built: city grid, column raycaster, street rows, camera and player.
+- [docs/stage-2-cars.md](docs/stage-2-cars.md) covers cars: physics, traffic AI, the 3D car renderer and hiding cars behind buildings.
+- [docs/stage-3-crime.md](docs/stage-3-crime.md) covers pedestrians, the pistol, carjacking, and the police and wanted level.
+
+## Layout
+
+| Folder | What is in it |
+|---|---|
+| `open_city/` | The Arduino sketch: every game source. It is built as-is for the ESP32 and for the PC. |
+| `emulator/` | PC builds: a Raylib window, and a headless renderer that writes PPM frames. |
+| `docs/` | Design and engine notes. |
+
+## Building for the handheld
+
+Use the Arduino IDE or `arduino-cli`, with these settings:
+
+- Board: **XIAO_ESP32S3**
+- **Tools → PSRAM → OPI PSRAM**
+- **Tools → USB CDC On Boot → Enabled**. This is mandatory: GPIO43 is the panel's D/C line.
+
+```bash
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi open_city
+arduino-cli upload  --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi -p COM9 open_city
+```
+
+The original dev board is selected with `BOARD` in `open_city/board.h`.
+
+## PC emulator
+
+```bash
+cd emulator
+make            # open_city_emu.exe (MinGW g++ + Raylib in C:/raylib)
+make headless   # open_city_headless (any C++17 g++)
+```
+
+| Key | Handheld | On foot | Driving |
+|---|---|---|---|
+| Arrows | stick | walk / turn | steer (up / down also accelerate / brake) |
+| Space or Left Shift | A | sprint | accelerate |
+| X | B | shoot | brake, then reverse |
+| E | TRIANGLE | get in a car (pulls the driver out of traffic) | get out (below 9 km/h) |
+| Q | L1 | lock on to the target | handbrake |
+| Enter | START | pause | pause |
+| F12 | — | screenshot | screenshot |

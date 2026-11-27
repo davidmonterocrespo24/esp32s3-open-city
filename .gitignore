@@ -1,0 +1,8 @@
+emulator/open_city_emu.exe
+emulator/open_city_headless
+emulator/open_city_headless.exe
+emulator/open_city_save.bin
+emulator/screenshot.png
+*.o
+nul
+__pycache__/
