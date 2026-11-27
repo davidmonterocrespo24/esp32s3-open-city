@@ -16,6 +16,12 @@ SOTN ports. The game uses 2.5D rendering.
   - street furniture and traffic lights that traffic obeys;
   - people drawn from sprites baked from a CC0 animation library.
 
+## On the real handheld
+
+![Open City running on the ESP32-S3 handheld](docs/video/open-city-handheld.gif)
+
+Filmed on the handheld: XIAO ESP32-S3 Sense, an ILI9341 panel, a stick and buttons. Watch the [full video (1:28, MP4)](docs/video/open-city-handheld.mp4).
+
 ## Screenshots
 
 These are frames from the PC build (`emulator/open_city_headless`), which draws the same framebuffer pixel for pixel as the handheld. On the ESP32-S3 the game currently runs at about 17–21 fps.
