@@ -76,6 +76,31 @@ These are frames from the PC build (`emulator/open_city_headless`), which draws 
 | `emulator/` | PC builds: a Raylib window, and a headless renderer that writes PPM frames. |
 | `docs/` | Design and engine notes. |
 
+## The handheld
+
+The same unit as `esp32s3-arcade-3d`:
+
+| Part | Details |
+|---|---|
+| MCU | Seeed XIAO ESP32-S3 Sense: 240 MHz dual core, 8 MB octal PSRAM, microSD slot |
+| Display | ILI9341 320×240 SPI: SCK D8, MOSI D10, MISO D9, CS D3, D/C D6, RST D4, backlight to 3V3 |
+| Input | analog stick on D0 / D1, A on D5, B on D7, six buttons on a resistor ladder on D2 |
+
+<table>
+  <tr>
+    <td><img src="docs/img/handheld-front.webp" alt="The handheld from the front"></td>
+    <td><img src="docs/img/handheld-back.webp" alt="The handheld from the back: the wiring"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Front</b>: the XIAO ESP32-S3 Sense, the ILI9341 panel, the stick and the buttons on a 70×90 mm perfboard (the Sense's camera module is unplugged, beside it)</td>
+    <td align="center"><b>Back</b>: the point-to-point wiring under the panel</td>
+  </tr>
+</table>
+
+**Wiring** (part drawings from [Velxio](https://velxio.dev)):
+
+![Wiring of the ESP32-S3 handheld](docs/img/handheld-wiring.svg)
+
 ## Building for the handheld
 
 Use the Arduino IDE or `arduino-cli`, with these settings:
