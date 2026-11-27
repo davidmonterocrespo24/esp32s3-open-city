@@ -93,8 +93,19 @@ void police_update(float dt, const Camera& cam) {
       pinned = p.role == PR_COP && peds_alive(p) && dist2(p.x, p.y, player.x, player.y) < 1.4f * 1.4f &&
                fabsf(player.speed) < 3.0f;
     }
-  } else if (player.mode == PM_CAR && fabsf(vehicles[player.car].speed) < 1.2f) {
-    for (int i = 0; i < numVehicles && !pinned; i++) {
+  } else if (player.mode == PM_CAR) {
+    const Vehicle& pc = vehicles[player.car];
+    // an officer at the driver's door of a slow car pulls the player out
+    float doorX, doorY;
+    vehicles_doorPoint(pc, -1, doorX, doorY);
+    if (fabsf(pc.speed) < 2.5f) {
+      for (int i = 0; i < MAX_PEDS && !pinned; i++) {
+        const Ped& p = peds[i];
+        pinned = p.role == PR_COP && peds_alive(p) && dist2(p.x, p.y, doorX, doorY) < 1.3f * 1.3f;
+      }
+    }
+    // or a police car pins it while it stands still
+    for (int i = 0; i < numVehicles && !pinned && fabsf(pc.speed) < 1.2f; i++) {
       const Vehicle& v = vehicles[i];
       pinned = v.role == VR_POLICE && v.crew && dist2(v.x, v.y, player.x, player.y) < 6.5f * 6.5f;
     }
@@ -103,7 +114,7 @@ void police_update(float dt, const Camera& cam) {
   if (sBustTimer > 2.0f) { sOver = GO_BUSTED; sOverTime = 0.0f; }
 }
 
-CarControls police_drive(Vehicle& v, int self) {
+CarControls police_drive(Vehicle& v, int self, float dt) {
   CarControls c = { 0.0f, 0.0f, 0.0f, false };
   if (!v.crew || sOver != GO_NONE) { c.brake = 1.0f; return c; }
   const float dx = player.x - v.x, dy = player.y - v.y, d = sqrtf(dx * dx + dy * dy);
@@ -127,8 +138,18 @@ CarControls police_drive(Vehicle& v, int self) {
   else if (s < want - 0.3f) c.throttle = clampF((want - s) * 0.5f, 0.2f, 1.0f);
   else if (s > want + 0.3f) c.brake = clampF((s - want) * 0.4f, 0.1f, 1.0f);
 
-  // Stopped near a player on foot: the officers get out
-  if (player.mode == PM_FOOT && d < 18.0f && fabsf(v.speed) < 1.5f) {
+  // Three stars: they shoot from the window
+  v.gunTimer -= dt;
+  if (police_stars() >= 3 && d < 22.0f && v.gunTimer <= 0.0f) {
+    v.gunTimer = 1.2f;
+    const float fx = cosf(v.heading), fy = sinf(v.heading);
+    combat_shootAtPlayer(v.x + fx * 0.3f, v.y + fy * 0.3f, 1.4f, d);
+  }
+
+  // The officers get out: near a player on foot, or next to the player's
+  // car once it is slowed down
+  const bool carSlow = player.mode == PM_CAR && fabsf(vehicles[player.car].speed) < 3.5f && d < 12.0f;
+  if (((player.mode == PM_FOOT && d < 18.0f) || carSlow) && fabsf(v.speed) < 2.0f) {
     float x, y;
     vehicles_doorPoint(v, -1, x, y);
     peds_spawnCop(x, y);

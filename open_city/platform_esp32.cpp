@@ -12,7 +12,51 @@
 #include <stdio.h>
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
+#include "esp_vfs_fat.h"
+#include "driver/sdspi_host.h"
+#include "sdmmc_cmd.h"
+#include "board.h"
 #include "platform.h"
+
+bool plat_readCard(const char* name, void* data, size_t cap, size_t* got) {
+  if (got) *got = 0;
+#if PIN_SD_CS >= 0
+  // SD over SPI on the panel's bus (SPI2, set up by display_init)
+  sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+  host.slot = SPI2_HOST;
+  host.max_freq_khz = 20000;
+  sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
+  dev.host_id = SPI2_HOST;
+  dev.gpio_cs = (gpio_num_t)PIN_SD_CS;
+  esp_vfs_fat_mount_config_t mc = {};
+  mc.format_if_mount_failed = false;
+  mc.max_files = 2;
+  sdmmc_card_t* card = nullptr;
+  const esp_err_t e = esp_vfs_fat_sdspi_mount("/sd", &host, &dev, &mc, &card);
+  if (e != ESP_OK) {
+    plat_log("sd: no card (%s)\n", esp_err_to_name(e));
+    return false;
+  }
+  char path[64];
+  snprintf(path, sizeof(path), "/sd/opencity/%s", name);
+  bool ok = false;
+  FILE* f = fopen(path, "rb");
+  if (f) {
+    const size_t n = fread(data, 1, cap, f);
+    fclose(f);
+    if (got) *got = n;
+    ok = n > 0;
+    plat_log("sd: read %s (%u B)\n", path, (unsigned)n);
+  } else {
+    plat_log("sd: %s not found\n", path);
+  }
+  esp_vfs_fat_sdcard_unmount("/sd", card);   // leaves the bus to the panel
+  return ok;
+#else
+  (void)name; (void)data; (void)cap;
+  return false;
+#endif
+}
 
 void* plat_alloc_internal(size_t bytes) {
   return heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);

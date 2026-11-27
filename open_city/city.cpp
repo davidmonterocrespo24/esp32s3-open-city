@@ -2,11 +2,15 @@
   ═══════════════════════════════════════════════════════════════
   CITY GENERATION
   Along each axis the map repeats: road | block | road | block ... |
-  road, closed by a ring of tall border buildings. A block is a
-  sidewalk ring around a lot area that is either split into 2-3 x 2-3
-  buildings, or a park, or a plaza. Buildings get taller towards the
-  centre of the city (downtown). Everything comes from hash32(seed),
-  so the same seed always builds the same city.
+  road, closed by a ring of border buildings, and to the south by the
+  harbour: a quay, then the sea. A block is a sidewalk ring around a
+  lot area that is either split into 2-3 x 2-3 buildings, or a park,
+  or a plaza. Districts:
+    downtown     the middle 2 x 2 blocks: towers, mostly glass
+    industry     the east column: warehouses, 1-3 storeys
+    docks        the south row, by the water: big low warehouses
+    residential  the rest: 2-6 storeys, more parks
+  Everything comes from hash32(seed): the same seed, the same city.
   ═══════════════════════════════════════════════════════════════
 */
 
@@ -75,12 +79,22 @@ static int partOf(const int* bounds, int n, int v) {
 
 enum BlockKind { BK_BUILDINGS, BK_PARK, BK_PLAZA };
 
+District city_district(int bx, int by) {
+  if (by == BLOCKS - 1) return D_DOCKS;
+  if (bx == BLOCKS - 1) return D_INDUSTRY;
+  if ((bx == BLOCKS / 2 - 1 || bx == BLOCKS / 2) && (by == BLOCKS / 2 - 1 || by == BLOCKS / 2)) return D_DOWNTOWN;
+  return D_RESIDENTIAL;
+}
+
 static BlockKind blockKind(uint32_t seed, int bx, int by) {
   uint32_t h = hash32(seed ^ (uint32_t)(bx * 73856093) ^ (uint32_t)(by * 19349663));
   int r = (int)(h % 100);
-  if (r < 11) return BK_PARK;
-  if (r < 17) return BK_PLAZA;
-  return BK_BUILDINGS;
+  switch (city_district(bx, by)) {
+    case D_DOWNTOWN: return r < 12 ? BK_PLAZA : BK_BUILDINGS;
+    case D_INDUSTRY: return r < 10 ? BK_PLAZA : BK_BUILDINGS;       // yards
+    case D_DOCKS:    return r < 20 ? BK_PLAZA : BK_BUILDINGS;       // quays
+    default:         return r < 18 ? BK_PARK : (r < 23 ? BK_PLAZA : BK_BUILDINGS);
+  }
 }
 
 // Cell (lx, ly) of the lot area of block (bx, by)
@@ -96,31 +110,50 @@ static uint8_t lotCell(uint32_t seed, int bx, int by, int lx, int ly) {
       return ground(G_PLAZA);
     default: break;
   }
+  const District dis = city_district(bx, by);
   uint32_t hb = hash32(seed * 31u + (uint32_t)(bx * 7 + by * 131 + 1));
   int bxs[4], bys[4];
   int nx = splitLot(hb, bxs);
   int ny = splitLot(hash32(hb), bys);
+  if (dis == D_INDUSTRY || dis == D_DOCKS) {     // warehouses: one or two big halls
+    nx = 1; bxs[1] = LOT_CELLS;
+    if (hb & 4) { ny = 1; bys[1] = LOT_CELLS; }
+    else { ny = 2; bys[1] = 6 + (int)((hb >> 3) % 3); bys[2] = LOT_CELLS; }
+  }
   int i = partOf(bxs, nx, lx), j = partOf(bys, ny, ly);
   uint32_t hl = hash32(hb ^ (uint32_t)(i * 17 + j * 101 + 7));
 
-  // Downtown: blocks near the centre of the city are taller
-  float c = (BLOCKS - 1) * 0.5f;
-  float dist = sqrtf((bx - c) * (bx - c) + (by - c) * (by - c)) / (c * 1.4142f);   // 0 centre .. 1 corner
-  int lo = (int)lerpF(7.0f, 2.0f, dist), hi = (int)lerpF(15.0f, 6.0f, dist);
-  int storeys = lo + (int)(hl % (uint32_t)(hi - lo + 1));
-
-  int style;
-  if (storeys >= 10 && (hl >> 8) % 10 < 6) style = F_GLASS;
-  else {
-    static const uint8_t kStyles[] = { F_BRICK, F_CONCRETE, F_STUCCO, F_DARK_BRICK, F_WHITE, F_BRICK, F_STUCCO };
-    style = kStyles[(hl >> 12) % sizeof(kStyles)];
+  int lo, hi, style;
+  switch (dis) {
+    case D_DOWNTOWN:
+      lo = 9; hi = 15;
+      style = (hl >> 8) % 10 < 6 ? F_GLASS : ((hl >> 12) & 1 ? F_CONCRETE : F_WHITE);
+      break;
+    case D_INDUSTRY:
+    case D_DOCKS:
+      lo = 1; hi = dis == D_DOCKS ? 2 : 3;
+      style = (hl >> 8) % 3 ? F_WAREHOUSE : F_DARK_BRICK;
+      break;
+    default: {
+      // the residential ring rises towards the middle of the city
+      float c = (BLOCKS - 1) * 0.5f;
+      float dist = sqrtf((bx - c) * (bx - c) + (by - c) * (by - c)) / (c * 1.4142f);
+      lo = 2; hi = (int)lerpF(8.0f, 4.0f, dist);
+      static const uint8_t kStyles[] = { F_BRICK, F_STUCCO, F_DARK_BRICK, F_WHITE, F_BRICK, F_STUCCO, F_CONCRETE };
+      style = kStyles[(hl >> 12) % sizeof(kStyles)];
+      break;
+    }
   }
+  int storeys = lo + (int)(hl % (uint32_t)(hi - lo + 1));
   return building(storeys, style);
 }
 
+// The edge of the city: lower buildings (the skyline shows above them),
+// and to the south a quay, then the sea
 static uint8_t borderCell(int cx, int cy) {
+  if (cy >= MAP_H - BORDER_CELLS) return ground(cy == MAP_H - BORDER_CELLS ? G_PLAZA : G_WATER);
   uint32_t h = hash32((uint32_t)(cx / 5) * 977u + (uint32_t)(cy / 5) * 3301u);
-  return building(12 + (int)(h % 4), (h >> 8) & 1 ? F_CONCRETE : F_DARK_BRICK);
+  return building(3 + (int)(h % 5), (h >> 8) & 1 ? F_CONCRETE : F_DARK_BRICK);
 }
 
 void city_build(uint32_t seed) {
@@ -153,8 +186,42 @@ void city_build(uint32_t seed) {
   plat_log("city: seed %u, %d road cells, %d building cells\n", (unsigned)seed, roads, built);
 }
 
+static inline uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static inline void wr16(uint8_t* p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+
+bool city_load(const uint8_t* file, size_t n) {
+  if (n < (size_t)CITY_FILE_SIZE || memcmp(file, "OCTY", 4) != 0) {
+    plat_log("city: not a city file\n");
+    return false;
+  }
+  if (rd16(file + 4) != 1 || rd16(file + 6) != MAP_W || rd16(file + 8) != MAP_H) {
+    plat_log("city: file is version %u, %ux%u (this build reads 1, %dx%d)\n",
+             rd16(file + 4), rd16(file + 6), rd16(file + 8), MAP_W, MAP_H);
+    return false;
+  }
+  memcpy(city, file + CITY_FILE_HEADER, (size_t)MAP_W * MAP_H);
+  plat_log("city: loaded from the card\n");
+  return true;
+}
+
+size_t city_export(uint8_t* file, size_t cap) {
+  if (cap < (size_t)CITY_FILE_SIZE) return 0;
+  memcpy(file, "OCTY", 4);
+  wr16(file + 4, 1);
+  wr16(file + 6, MAP_W);
+  wr16(file + 8, MAP_H);
+  wr16(file + 10, 0);
+  memcpy(file + CITY_FILE_HEADER, city, (size_t)MAP_W * MAP_H);
+  return CITY_FILE_SIZE;
+}
+
 bool city_solidAt(float x, float y) {
   return CELL_STOREYS(city_cell((int)floorf(x / CELL_M), (int)floorf(y / CELL_M))) != 0;
+}
+
+bool city_blockedAt(float x, float y) {
+  const uint8_t c = city_cell((int)floorf(x / CELL_M), (int)floorf(y / CELL_M));
+  return CELL_STOREYS(c) != 0 || CELL_KIND(c) == G_WATER;
 }
 
 int city_roadAt(float v) {

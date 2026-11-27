@@ -6,3 +6,7 @@ emulator/screenshot.png
 *.o
 nul
 __pycache__/
+emulator/sd/
+assets/third_party/
+tools/sprite_baker/baker
+tools/sprite_baker/baker.exe

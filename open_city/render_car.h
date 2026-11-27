@@ -20,6 +20,7 @@ struct CarDraw {
   float bodyRoll;        // body lean on its springs (rad, + leans right)
   uint16_t paint;        // RGB565 body colour, 0 = the texture's own
   bool brake;            // brake lights
+  bool lights;           // night: headlights (with their pool on the street) and tail lights
   bool siren;            // police lights on the roof
   bool sirenPhase;       // which of the two is lit
 };

@@ -12,6 +12,10 @@
 
   Car against car: each car is three circles along its axis; overlaps
   are pushed apart (parked cars are heavier) with a soft bounce.
+
+  Damage: hitting a wall or another car costs health in proportion to
+  the speed lost. Below 50 a car smokes, below 25 its engine has 60 %
+  of its power, at 0 it is dead (no throttle; it still steers and brakes).
   ═══════════════════════════════════════════════════════════════
 */
 
@@ -22,6 +26,7 @@
 #include "platform.h"
 #include "peds.h"
 #include "police.h"
+#include "props.h"
 
 Vehicle vehicles[MAX_VEHICLES];
 int numVehicles = 0;
@@ -64,7 +69,7 @@ static bool carBlocked(float x, float y, float h) {
   const float fx = cosf(h), fy = sinf(h), rx = -fy, ry = fx;
   for (int i = 0; i < 8; i++) {
     float a = P[i][0] * CAR_HALF_LEN, b = P[i][1] * CAR_HALF_WID;
-    if (city_solidAt(x + fx * a + rx * b, y + fy * a + ry * b)) return true;
+    if (city_blockedAt(x + fx * a + rx * b, y + fy * a + ry * b)) return true;
   }
   return false;
 }
@@ -81,16 +86,32 @@ static bool spotFree(float x, float y, float minDist, int except) {
 // ═══════════════════════════════════════════════════════════════
 //  PHYSICS
 // ═══════════════════════════════════════════════════════════════
+static float sClock = 0.0f;              // traffic lights
+
+int vehicles_lightState(int jx, int jy, int axis) {
+  const float off = (float)(hash32((uint32_t)(jx * 31 + jy * 977 + 3)) % 24u);
+  float t = fmodf(sClock + off, 24.0f);
+  if (axis == 1) t = fmodf(t + 12.0f, 24.0f);
+  return t < 9.5f ? 0 : (t < 11.5f ? 1 : 2);
+}
+
+static void hurt(Vehicle& v, float amount) {
+  if (amount > 0.0f) v.health = fmaxF(0.0f, v.health - amount);
+}
+
+void vehicles_damage(int i, float amount) { hurt(vehicles[i], amount); }
+
 static void drive(Vehicle& v, const CarControls& in, float dt, bool allowReverse) {
   const float fx = cosf(v.heading), fy = sinf(v.heading), rx = -fy, ry = fx;
   float vf = v.vx * fx + v.vy * fy, vr = v.vx * rx + v.vy * ry;
+  const float power = v.health <= 0.0f ? 0.0f : (v.health < 25.0f ? 0.6f : 1.0f);
 
   if (in.throttle > 0.0f) {
     if (vf < -0.3f) {
       vf = fminF(0.0f, vf + CAR_BRAKE * in.throttle * dt);          // rolling back: brakes first
     } else {
       const float k = 1.0f - clampF(vf / CAR_MAX_SPEED, 0.0f, 1.0f);
-      vf += CAR_ACCEL * in.throttle * (0.3f + 0.7f * k) * dt;
+      vf += CAR_ACCEL * in.throttle * power * (0.3f + 0.7f * k) * dt;
     }
   }
   if (in.brake > 0.0f) {
@@ -123,11 +144,29 @@ static void drive(Vehicle& v, const CarControls& in, float dt, bool allowReverse
   const float nh = angleDelta(0.0f, v.heading + v.yawRate * dt);
   if (!carBlocked(v.x, v.y, nh)) v.heading = nh;
   else v.yawRate = 0.0f;
+  const float ox = v.x, oy = v.y;
   const float nx = v.x + v.vx * dt, ny = v.y + v.vy * dt;
+  // a wall costs health for the speed it takes away (above walking pace)
   if (!carBlocked(nx, ny, v.heading)) { v.x = nx; v.y = ny; }
-  else if (!carBlocked(nx, v.y, v.heading)) { v.x = nx; v.vy *= -0.25f; }
-  else if (!carBlocked(v.x, ny, v.heading)) { v.y = ny; v.vx *= -0.25f; }
-  else { v.vx *= -0.25f; v.vy *= -0.25f; }
+  else if (!carBlocked(nx, v.y, v.heading)) { v.x = nx; hurt(v, (fabsf(v.vy) - 3.0f) * 2.2f); v.vy *= -0.25f; }
+  else if (!carBlocked(v.x, ny, v.heading)) { v.y = ny; hurt(v, (fabsf(v.vx) - 3.0f) * 2.2f); v.vx *= -0.25f; }
+  else { hurt(v, (sqrtf(v.vx * v.vx + v.vy * v.vy) - 3.0f) * 2.2f); v.vx *= -0.25f; v.vy *= -0.25f; }
+
+  // Street furniture: lamps and booths go over, a tree stops the car like a wall
+  if (v.x != ox || v.y != oy) {
+    const float hx = cosf(v.heading), hy = sinf(v.heading);
+    const float cx[3] = { v.x - hx * 1.45f, v.x, v.x + hx * 1.45f }, cy[3] = { v.y - hy * 1.45f, v.y, v.y + hy * 1.45f };
+    bool solid;
+    const int knocked = props_carHit(cx, cy, CAR_RADIUS, fabsf(vf), &solid);
+    if (solid) {
+      v.x = ox; v.y = oy;
+      hurt(v, (sqrtf(v.vx * v.vx + v.vy * v.vy) - 3.0f) * 2.2f);
+      v.vx *= -0.25f; v.vy *= -0.25f;
+    } else if (knocked) {
+      v.vx *= 0.85f; v.vy *= 0.85f;
+      hurt(v, 3.0f * knocked);
+    }
+  }
 }
 
 static const float kCircle[3] = { -1.45f, 0.0f, 1.45f };   // contact circles along the car
@@ -164,6 +203,7 @@ static void collideCars() {
             float J = -1.3f * vrel / (1.0f / ma + 1.0f / mb);
             a.vx -= nx * J / ma; a.vy -= ny * J / ma;
             b.vx += nx * J / mb; b.vy += ny * J / mb;
+            if (J > 2.0f) { hurt(a, J * 1.5f / ma); hurt(b, J * 1.5f / mb); }
           }
         }
     }
@@ -346,6 +386,15 @@ static CarControls laneAI(Vehicle& v, int self, bool footOn, float footX, float 
     if (ahead > 0.0f && ahead < range && fabsf(dx * rx + dy * ry) < 1.6f)
       want = fminF(want, fmaxF(0.0f, (ahead - CAR_HALF_LEN - 1.8f) * 0.8f));
   }
+  // Traffic lights: stop at red, and at amber unless too close to stop
+  if (cautious && j >= 0 && distEntry > 0.3f && distEntry < 30.0f) {
+    const int jx = L.axis == 0 ? j : L.road, jy = L.axis == 0 ? L.road : j;
+    const int st = vehicles_lightState(jx, jy, L.axis);
+    if (st != 0 && (st == 2 || distEntry > v.speed * v.speed / 12.0f + 1.0f)) {
+      const float w = fmaxF(0.0f, (distEntry - 1.2f) * 0.8f);
+      if (w < want) { want = w; v.waiting = true; }
+    }
+  }
   if (cautious) {                       // people crossing in front
     for (int i = 0; i < MAX_PEDS; i++) {
       const Ped& p = peds[i];
@@ -385,6 +434,8 @@ static void resetMotion(Vehicle& v) {
   v.lastJunction = -1;
   v.stuckTime = 0.0f;
   v.crew = false;
+  v.health = 100.0f;
+  v.gunTimer = 1.0f;
 }
 
 // A point on a road segment between two junctions, clear of the crossings
@@ -440,6 +491,23 @@ int vehicles_spawnPolice(float x, float y, float minD, float maxD) {
   return slot;
 }
 
+int vehicles_debugPlacePolice(float x, float y, float heading) {
+  for (int i = 0; i < MAX_VEHICLES; i++) {
+    if (vehicles[i].role != VR_NONE) continue;
+    Vehicle& v = vehicles[i];
+    resetMotion(v);
+    v.role = VR_POLICE;
+    v.crew = true;
+    v.x = x; v.y = y; v.heading = heading;
+    v.paint = rgb(22, 38, 96);
+    v.cruise = 17.0f;
+    v.lane.axis = 0; v.lane.dir = 1; v.lane.road = 0;
+    if (i >= numVehicles) numVehicles = i + 1;
+    return i;
+  }
+  return -1;
+}
+
 void vehicles_remove(int i) {
   vehicles[i].role = VR_NONE;
   vehicles[i].crew = false;
@@ -490,6 +558,7 @@ void vehicles_init(uint32_t seed, float spawnX, float spawnY) {
 void vehicles_update(float dt, int playerCar, const CarControls& pc,
                      bool footOn, float footX, float footY) {
   static const CarControls kParked = { 0.0f, 1.0f, 0.0f, false };
+  sClock += dt;
   for (int i = 0; i < numVehicles; i++) {
     Vehicle& v = vehicles[i];
     switch (v.role) {
@@ -509,7 +578,7 @@ void vehicles_update(float dt, int playerCar, const CarControls& pc,
         if (v.vx != 0.0f || v.vy != 0.0f || v.yawRate != 0.0f) drive(v, kParked, dt, false);
         break;
       case VR_POLICE:
-        drive(v, police_drive(v, i), dt, false);
+        drive(v, police_drive(v, i, dt), dt, false);
         break;
       default: break;
     }
@@ -536,7 +605,7 @@ float vehicles_pushPerson(float& x, float& y, float r, int* who) {
       const float d = sqrtf(d2);
       const float nx = d > 1e-4f ? dx / d : -fy, ny = d > 1e-4f ? dy / d : fx;
       const float px = x + nx * (minD - d), py = y + ny * (minD - d);
-      if (!city_solidAt(px, py)) { x = px; y = py; }
+      if (!city_blockedAt(px, py)) { x = px; y = py; }
       if (fabsf(v.speed) > impact) {
         impact = fabsf(v.speed);
         if (who) *who = i;
@@ -580,8 +649,8 @@ bool vehicles_exitPoint(const Vehicle& v, float& x, float& y) {
     const float b = kSpots[i][1] * (CAR_HALF_WID + 0.7f);
     float px = v.x + fx * a + rx * b, py = v.y + fy * a + ry * b;
     const float r = PLAYER_RADIUS;
-    if (city_solidAt(px - r, py - r) || city_solidAt(px + r, py - r) ||
-        city_solidAt(px - r, py + r) || city_solidAt(px + r, py + r)) continue;
+    if (city_blockedAt(px - r, py - r) || city_blockedAt(px + r, py - r) ||
+        city_blockedAt(px - r, py + r) || city_blockedAt(px + r, py + r)) continue;
     float qx = px, qy = py;
     vehicles_pushPerson(qx, qy, r);
     if (fabsf(qx - px) > 0.05f || fabsf(qy - py) > 0.05f) continue;   // another car is there

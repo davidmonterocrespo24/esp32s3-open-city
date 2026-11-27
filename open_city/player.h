@@ -50,4 +50,8 @@ void player_respawn();
 // The camera for this frame (call after player_afterVehicles)
 void camera_update(Camera& cam, float dt, bool snap);
 
+// The same follow camera behind anything (the title screen follows traffic)
+void camera_follow(Camera& cam, float x, float y, float heading, float speed, bool driving,
+                   float dt, bool snap);
+
 #endif // PLAYER_H

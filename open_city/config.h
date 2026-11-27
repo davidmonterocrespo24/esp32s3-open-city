@@ -34,6 +34,10 @@
 #define MAP_H         MAP_W
 #define CITY_SEED     1977
 
+// ---- Time of day ----
+#define DAY_LENGTH_S  600.0f    // a whole day in real seconds (10 minutes)
+#define START_HOUR    16.5f     // the game starts in the late afternoon
+
 // ---- Camera (third person, behind the player) ----
 #define FOV_DEG       66.0f     // horizontal field of view
 #define CAM_HEIGHT    2.8f      // eye height above the street (m)

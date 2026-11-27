@@ -11,6 +11,7 @@
 #include "combat.h"
 #include "peds.h"
 #include "police.h"
+#include "props.h"
 
 Player player;
 
@@ -40,8 +41,8 @@ void player_init() {
 // The collision circle, tested at the four corners of its bounding square
 static bool blocked(float x, float y) {
   const float r = PLAYER_RADIUS;
-  return city_solidAt(x - r, y - r) || city_solidAt(x + r, y - r) ||
-         city_solidAt(x - r, y + r) || city_solidAt(x + r, y + r);
+  return city_blockedAt(x - r, y - r) || city_blockedAt(x + r, y - r) ||
+         city_blockedAt(x - r, y + r) || city_blockedAt(x + r, y + r) || props_blocked(x, y, r);
 }
 
 static void updateFoot(const InputState& in, const InputState& prev, float dt) {
@@ -109,7 +110,7 @@ static void updateJack(float dt) {
   float dx, dy;
   vehicles_doorPoint(v, -1, dx, dy);
   const float ox = dx - (-sinf(v.heading)) * 0.7f, oy = dy - cosf(v.heading) * 0.7f;
-  peds_spawnFleeing(city_solidAt(ox, oy) ? dx : ox, city_solidAt(ox, oy) ? dy : oy, v.x, v.y);
+  peds_spawnFleeing(city_blockedAt(ox, oy) ? dx : ox, city_blockedAt(ox, oy) ? dy : oy, v.x, v.y);
   v.role = VR_PLAYER;
   p.mode = PM_CAR;
   police_addCrime(1.0f);
@@ -169,7 +170,11 @@ void player_afterVehicles() {
 }
 
 void camera_update(Camera& cam, float dt, bool snap) {
-  const bool driving = player.mode == PM_CAR;
+  camera_follow(cam, player.x, player.y, player.heading, player.speed, player.mode == PM_CAR, dt, snap);
+}
+
+void camera_follow(Camera& cam, float px, float py, float heading, float speed, bool driving,
+                   float dt, bool snap) {
   const float goal = driving ? 1.0f : 0.0f;
   sDrive = snap ? goal : sDrive + (goal - sDrive) * approachK(3.0f, dt);
   const float wantDist = lerpF(CAM_DIST, CAM_CAR_DIST, sDrive);
@@ -180,8 +185,8 @@ void camera_update(Camera& cam, float dt, bool snap) {
 
   // Swing behind: faster the faster the car goes; reversing leaves it be
   float rate = CAM_YAW_RATE;
-  if (driving) rate = player.speed < -0.5f ? 0.5f : 2.2f + fabsf(player.speed) * 0.12f;
-  const float d = angleDelta(sCamYaw, player.heading);
+  if (driving) rate = speed < -0.5f ? 0.5f : 2.2f + fabsf(speed) * 0.12f;
+  const float d = angleDelta(sCamYaw, heading);
   sCamYaw += snap ? d : d * approachK(rate, dt);
   const float dirX = cosf(sCamYaw), dirY = sinf(sCamYaw);
 
@@ -189,7 +194,7 @@ void camera_update(Camera& cam, float dt, bool snap) {
   // not nearer than minDist (closer walls are cut away by the renderer)
   float want = wantDist;
   for (float t = 0.3f; t <= wantDist + 0.4f; t += 0.2f) {
-    if (city_solidAt(player.x - dirX * t, player.y - dirY * t)) {
+    if (city_solidAt(px - dirX * t, py - dirY * t)) {
       want = fmaxF(minDist, t - 0.5f);
       break;
     }
@@ -202,6 +207,6 @@ void camera_update(Camera& cam, float dt, bool snap) {
   // aim point (hips, or the car's middle) stays on its screen row
   const float t = clampF((sCamDist - minDist) / fmaxF(wantDist - minDist, 0.1f), 0.0f, 1.0f);
   const float height = lerpF(CAM_LOW_HEIGHT, topH, t);
-  camera_set(cam, player.x - dirX * sCamDist, player.y - dirY * sCamDist, sCamYaw, height, 0.0f);
+  camera_set(cam, px - dirX * sCamDist, py - dirY * sCamDist, sCamYaw, height, 0.0f);
   cam.horizon = aimRow - (height - aimH) * cam.focal / sCamDist;
 }

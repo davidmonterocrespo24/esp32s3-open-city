@@ -12,6 +12,7 @@
 #include "colors.h"
 #include "mathutil.h"
 #include "platform.h"
+#include "lighting.h"
 #include <string.h>
 
 Tex8 texUpper[NUM_FACADES];
@@ -20,6 +21,7 @@ Tex8 texGround[NUM_GROUND];
 uint16_t* groundPal = nullptr;
 uint16_t fogColor = 0;
 uint16_t skyTopColor = 0;
+uint16_t texLitWin[NUM_LIT_WIN][FOG_LEVELS][3];
 
 static const int TEX_BYTES = 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2;
 
@@ -104,7 +106,7 @@ static void finish(Tex8& t, uint8_t* store, bool columnMajor) {
 // ═══════════════════════════════════════════════════════════════
 //  FACADES
 // ═══════════════════════════════════════════════════════════════
-enum FacadeKind : uint8_t { FK_BRICK, FK_PANELS, FK_SMOOTH, FK_CURTAIN };
+enum FacadeKind : uint8_t { FK_BRICK, FK_PANELS, FK_SMOOTH, FK_CURTAIN, FK_METAL };
 
 struct FacadeDef { RGB wall, frame, sill, glass, sign; FacadeKind kind; };
 
@@ -115,6 +117,7 @@ static const FacadeDef kFacades[NUM_FACADES] = {
   /* F_GLASS      */ { { 52, 66, 84 },   { 150, 158, 168 }, { 150, 158, 168 }, { 58, 108, 158 }, { 30, 30, 34 },   FK_CURTAIN },
   /* F_DARK_BRICK */ { { 96, 60, 50 },   { 44, 44, 46 },    { 162, 152, 140 }, { 58, 78, 98 },   { 150, 118, 40 }, FK_BRICK },
   /* F_WHITE      */ { { 224, 222, 216 }, { 88, 108, 128 }, { 240, 240, 238 }, { 72, 102, 132 }, { 200, 92, 32 },  FK_SMOOTH },
+  /* F_WAREHOUSE  */ { { 118, 132, 142 }, { 70, 76, 82 },   { 150, 156, 160 }, { 70, 90, 110 },  { 214, 160, 40 }, FK_METAL },
 };
 
 static const RGB kSkyRefl = { 150, 180, 215 };
@@ -174,7 +177,21 @@ static void paintWindow(int u0, int v0, int u1, int v1, bool mullion) {
   }
 }
 
+// Corrugated sheet: vertical ribs every 4 texels
+static void paintRibs() {
+  for (int v = 0; v < TEX_SIZE; v++)
+    for (int u = 0; u < TEX_SIZE; u++)
+      sImg[v][u] = (uint8_t)(((u & 3) < 2 ? 2 : 0) + ((noiseAt(u, v) & 7) == 0 ? 1 : 0));
+}
+
 static void paintUpper(const FacadeDef& f) {
+  if (f.kind == FK_METAL) {
+    paintRibs();
+    paintWindow(5, 5, 14, 11, false);                      // two small high windows
+    paintWindow(18, 5, 27, 11, false);
+    fill(0, TEX_SIZE - 1, TEX_SIZE, TEX_SIZE, 4);          // the storey's seam
+    return;
+  }
   if (f.kind == FK_CURTAIN) {
     // glass from floor to ceiling, mullions per cell half, a dark spandrel
     for (int v = 0; v < 25; v++)
@@ -200,6 +217,14 @@ static void paintUpper(const FacadeDef& f) {
 }
 
 static void paintShop(const FacadeDef& f) {
+  if (f.kind == FK_METAL) {
+    paintRibs();
+    fill(0, 1, TEX_SIZE, 4, 12);                           // a yellow band
+    fill(2, 6, 30, TEX_SIZE, 5);                           // roller door: frame...
+    for (int v = 7; v < TEX_SIZE; v++)                     // ...and its slats
+      for (int u = 3; u < 29; u++) sImg[v][u] = (v % 3 == 0) ? 0 : 3;
+    return;
+  }
   if (f.kind == FK_CURTAIN) {
     // glass lobby under a canopy
     for (int v = 0; v < TEX_SIZE; v++)
@@ -312,6 +337,20 @@ static void groundTexture(int g) {
           sImg[v][u] = (uint8_t)((odd ? 2 : 1) + ((noiseAt(u, v) & 7) == 0 ? 1 : 0));
         }
       break;
+    case G_WATER:
+      // deep water in four tones: the palette rotates them, so the waves move
+      pal[0] = c565({ 22, 52, 74 });
+      pal[1] = c565({ 30, 66, 90 });
+      pal[2] = c565({ 40, 82, 106 });
+      pal[3] = c565({ 30, 66, 90 });
+      pal[4] = c565({ 110, 160, 182 });  // glints
+      for (int i = 5; i < 16; i++) pal[i] = pal[i & 3];
+      for (int v = 0; v < TEX_SIZE; v++)
+        for (int u = 0; u < TEX_SIZE; u++) {
+          uint32_t h = noiseAt(u, v);
+          sImg[v][u] = (h & 63) == 0 ? 4 : (uint8_t)(((u + 2 * v + (int)(h & 3)) >> 3) & 3);
+        }
+      break;
     default:   // G_PATH: gravel
       ramp(pal, { 178, 158, 122 });
       pal[4] = c565({ 128, 112, 84 });
@@ -328,14 +367,55 @@ static void groundTexture(int g) {
 // ═══════════════════════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════════════════════
-void tex_shadePalette(const uint16_t* pal, int light32, int fog, uint16_t* out) {
+void tex_shadePalette(const uint16_t* pal, int light32, int fog, uint16_t* out, uint32_t glowMask) {
   const uint32_t fa = (uint32_t)(fog * 32 / (FOG_LEVELS - 1));
-  for (int i = 0; i < 16; i++) out[i] = blend565(fogColor, scale565(pal[i], (uint32_t)light32), fa);
+  const float k = light32 * (1.0f / 32.0f);
+  for (int i = 0; i < 16; i++) {
+    const uint16_t c = (glowMask >> i) & 1 ? lighting_shadeGlow(pal[i], k, 0.95f) : lighting_shade(pal[i], k);
+    out[i] = blend565(fogColor, c, fa);
+  }
+}
+
+static uint16_t sWaterBase[16];
+static int sWaterStep = 0;
+
+static void shadeWater() {
+  uint16_t pal[16];
+  memcpy(pal, sWaterBase, sizeof(pal));
+  for (int i = 0; i < 4; i++) pal[i] = sWaterBase[(i + sWaterStep) & 3];
+  for (int fog = 0; fog < FOG_LEVELS; fog++)
+    tex_shadePalette(pal, 32, fog, groundPal + (G_WATER * FOG_LEVELS + fog) * 16);
+}
+
+void tex_animateWater(float timeSec) {
+  const int step = (int)(timeSec * 3.0f) & 3;
+  if (step == sWaterStep || !groundPal) return;
+  sWaterStep = step;
+  shadeWater();
+}
+
+void tex_rebuildLit() {
+  if (!groundPal) return;
+  for (int g = 0; g < NUM_GROUND; g++)
+    for (int fog = 0; fog < FOG_LEVELS; fog++)
+      tex_shadePalette(texGround[g].pal, 32, fog, groundPal + (g * FOG_LEVELS + fog) * 16);
+  memcpy(sWaterBase, texGround[G_WATER].pal, sizeof(sWaterBase));
+  shadeWater();
+  // lit glass: dark top edge, the lit pane, a brighter reflection band
+  static const uint8_t kLit[NUM_LIT_WIN][3][3] = {
+    { { 150, 104, 46 }, { 255, 206, 120 }, { 255, 232, 170 } },   // warm lamp
+    { { 140, 140, 120 }, { 236, 236, 210 }, { 255, 255, 240 } },  // pale
+    { {  40,  70, 140 }, { 110, 160, 255 }, { 170, 200, 255 } },  // a television
+  };
+  for (int w = 0; w < NUM_LIT_WIN; w++)
+    for (int fog = 0; fog < FOG_LEVELS; fog++) {
+      const uint32_t fa = (uint32_t)(fog * 32 / (FOG_LEVELS - 1));
+      for (int j = 0; j < 3; j++)
+        texLitWin[w][fog][j] = blend565(fogColor, rgb(kLit[w][j][0], kLit[w][j][1], kLit[w][j][2]), fa);
+    }
 }
 
 bool tex_init() {
-  fogColor = rgb(196, 206, 218);
-  skyTopColor = rgb(62, 112, 190);
 
   const int count = NUM_FACADES * 2 + NUM_GROUND;
   const size_t texBytes = (size_t)count * TEX_BYTES;
@@ -363,8 +443,6 @@ bool tex_init() {
     sSalt = hash32(0x6E0Du + (uint32_t)g * 7u);
     groundTexture(g);
     finish(texGround[g], store + TEX_BYTES * k++, false);
-    for (int fog = 0; fog < FOG_LEVELS; fog++)
-      tex_shadePalette(texGround[g].pal, 32, fog, groundPal + (g * FOG_LEVELS + fog) * 16);
   }
   plat_log("tex: %d textures + fogged ground palettes (%u B) in %s\n", count,
            (unsigned)(texBytes + palBytes), internal ? "internal SRAM" : "PSRAM");

@@ -15,11 +15,19 @@
 #include "gfx.h"
 #include "colors.h"
 #include "mathutil.h"
+#include "lighting.h"
 #include <math.h>
+#include <string.h>
 
 float renderColIZ[SCR_W];
 static int16_t  sFloorTop[SCR_W];   // street rows of column x: [sFloorTop[x], SCR_H)
 static uint16_t sSky[SKY_ROWS];     // sky colour by rows above the horizon
+
+// The skyline: far towers all round (open over the sea to the south), as a
+// height in rows above the horizon per 1/1024 of the compass
+#define SKYLINE_N 1024
+static uint8_t  sSkyline[SKYLINE_N];
+static uint16_t sSkylineCol;
 
 // Light on a face by the way it faces (sun high in the south-west).
 // 0 faces west, 1 east, 2 north, 3 south.
@@ -40,6 +48,25 @@ void camera_set(Camera& c, float x, float y, float yaw, float height, float hori
 }
 
 void render_init() {
+  // Blocks of 3..14 slices (3..5 degrees) of random height, a few tall towers
+  int i = 0;
+  uint32_t h = 0x5C11u;
+  while (i < SKYLINE_N) {
+    h = hash32(h + 0x9E3779B9u);
+    const int w = 3 + (int)(h % 12);
+    int ht = 10 + (int)((h >> 8) % 26);
+    if (((h >> 16) & 7) == 0) ht += 25 + (int)((h >> 20) % 20);
+    for (int k = 0; k < w && i < SKYLINE_N; k++, i++) {
+      // bearing of slice i: 0 east, +pi/2 south (the sea)
+      const float az = i * (TWO_PI_F / SKYLINE_N);
+      const float fromSouth = fabsf(angleDelta(az, (float)PI * 0.5f));
+      sSkyline[i] = fromSouth < 0.95f ? 0 : (uint8_t)ht;
+    }
+  }
+  render_rebuildSky();
+}
+
+void render_rebuildSky() {
   int tr, tg, tb, hr, hg, hb;
   unpack565(skyTopColor, tr, tg, tb);
   unpack565(fogColor, hr, hg, hb);
@@ -48,6 +75,8 @@ void render_init() {
     sSky[a] = rgb((uint8_t)lerpF((float)tr, (float)hr, t), (uint8_t)lerpF((float)tg, (float)hg, t),
                   (uint8_t)lerpF((float)tb, (float)hb, t));
   }
+  // the skyline: a shade between the haze and the sky above it, darker at night
+  sSkylineCol = scale565(blend565(skyTopColor, fogColor, 9), 24);
 }
 
 static inline int fogLevel(float dm) {
@@ -66,21 +95,21 @@ static inline int mipFor(float texelsPerPixel) {
 
 // Shaded + fogged palette, recomputed only when the key changes (neighbouring
 // columns nearly always share it)
-struct PalCache { const Tex8* tex; int light, fog; uint16_t pal[16]; };
-static PalCache sUpperPal = { nullptr, -1, -1, {} }, sShopPal = { nullptr, -1, -1, {} };
+struct PalCache { const Tex8* tex; int light, fog; uint32_t epoch; uint16_t pal[16]; };
+static PalCache sUpperPal = { nullptr, -1, -1, 0, {} }, sShopPal = { nullptr, -1, -1, 0, {} };
 
-static const uint16_t* wallPal(PalCache& pc, const Tex8* t, int light, int fog) {
-  if (pc.tex != t || pc.light != light || pc.fog != fog) {
-    tex_shadePalette(t->pal, light, fog, pc.pal);
-    pc.tex = t; pc.light = light; pc.fog = fog;
+static const uint16_t* wallPal(PalCache& pc, const Tex8* t, int light, int fog, uint32_t glow = 0) {
+  if (pc.tex != t || pc.light != light || pc.fog != fog || pc.epoch != lighting.epoch) {
+    tex_shadePalette(t->pal, light, fog, pc.pal, glow);
+    pc.tex = t; pc.light = light; pc.fog = fog; pc.epoch = lighting.epoch;
   }
   return pc.pal;
 }
 
 // One building face in column x: parapet (flat), upper storeys, ground floor.
 // Fills rows [top, min(ground, yBot)).
-static void drawFace(const Camera& c, int x, uint8_t cell, int storeys, int face, float wallPos,
-                     float dm, float k, float yTop, float yGnd, int yBot) {
+static void drawFace(const Camera& c, int x, int mx, int my, uint8_t cell, int storeys, int face,
+                     float wallPos, float dm, float k, float yTop, float yGnd, int yBot) {
   const int ys = imax((int)ceilf(yTop - 0.5f), 0);
   const int ye = imin((int)ceilf(yGnd - 0.5f), yBot);
   if (ye <= ys) return;
@@ -105,12 +134,30 @@ static void drawFace(const Camera& c, int x, uint8_t cell, int storeys, int face
   // v at the centre of row y: storeys counted down from the top of the last one
   #define V_AT(y) ((uint32_t)(int32_t)((hTex - (camH - ((y) + 0.5f - hz) / k)) * texPerM * scale))
 
-  if (yShop > yTex)
-    gfx_texColumn(x, yTex, yShop, up->mip[m] + u * S, V_AT(yTex), dv, (uint32_t)(S - 1), upPal);
+  if (yShop > yTex) {
+    const uint32_t v0 = V_AT(yTex);
+    const int nWin = storeys - 1;                         // storeys above the shops
+    if (lighting.night > 0.02f && nWin > 0) {
+      // At night some windows are lit: one draw per storey's glass, picked
+      // per cell, face and storey so a window keeps its light
+      uint16_t pal[16];
+      memcpy(pal, upPal, sizeof(pal));
+      const uint16_t* win[16];
+      const uint32_t lit = (uint32_t)(lighting.night * 420.0f);   // per mille
+      for (int p = 0; p < nWin; p++) {
+        const uint32_t h = hash32((uint32_t)(mx * 73856093) ^ (uint32_t)(my * 19349663) ^ (uint32_t)(face * 83492791 + p * 2654435761u));
+        win[p] = h % 1000u < lit ? texLitWin[(h >> 12) % NUM_LIT_WIN][fog] : upPal + PAL_GLASS;
+      }
+      gfx_texColumnWin(x, yTex, yShop, up->mip[m] + u * S, (int32_t)v0 < 0 ? 0u : v0, dv, (uint32_t)(S - 1),
+                       TEX_LOG - m, pal, PAL_GLASS, win, nWin);
+    } else {
+      gfx_texColumn(x, yTex, yShop, up->mip[m] + u * S, v0, dv, (uint32_t)(S - 1), upPal);
+    }
+  }
   if (ye > yShop) {
     const Tex8* sh = &texShop[style];
     gfx_texColumn(x, yShop, ye, sh->mip[m] + u * S, V_AT(yShop), dv, (uint32_t)(S - 1),
-                  wallPal(sShopPal, sh, light, fog));
+                  wallPal(sShopPal, sh, light, fog, SHOP_GLOW_MASK));
   }
   #undef V_AT
 }
@@ -159,7 +206,7 @@ static void HOT drawColumn(const Camera& c, int x) {
         // u runs left to right as seen from outside the building
         if ((side == 0 && rdx < 0) || (side == 1 && rdy > 0)) wallPos = 1.0f - wallPos;
         const int face = side == 0 ? (stx > 0 ? 0 : 1) : (sty > 0 ? 2 : 3);
-        drawFace(c, x, cell, st, face, wallPos, dm, k, yTop, yGnd, yBot);
+        drawFace(c, x, mx, my, cell, st, face, wallPos, dm, k, yTop, yGnd, yBot);
         yBot = imax(0, (int)ceilf(yTop - 0.5f));
         if (yBot <= 0) break;
       }
@@ -170,10 +217,33 @@ static void HOT drawColumn(const Camera& c, int x) {
   sFloorTop[x] = (int16_t)floorTop;
 
   const int skyEnd = imin(yBot, floorTop);
+  float az = c.yaw + atanf(camX * c.tanHalf);              // this column's bearing
+  az -= floorf(az * (1.0f / TWO_PI_F)) * TWO_PI_F;
+  const int slice = (int)(az * (SKYLINE_N / TWO_PI_F)) & (SKYLINE_N - 1);
+  const int skyline = imax((int)ceilf(hz - 0.5f) - sSkyline[slice], 0);   // first skyline row
   uint16_t* p = gfx_fb + x;
   int above = (int)floorf(hz);              // rows above the horizon at y = 0
-  for (int y = 0; y < skyEnd; y++, p += SCR_W, above--)
-    *p = sSky[iclamp(above, 0, SKY_ROWS - 1)];
+  const int skyStop = imin(skyEnd, skyline);
+  int y = 0;
+  for (; y < skyStop; y++, p += SCR_W, above--) *p = sSky[iclamp(above, 0, SKY_ROWS - 1)];
+  for (; y < skyEnd; y++, p += SCR_W) *p = sSkylineCol;
+  // far windows lit at night
+  if (lighting.night > 0.2f && skyline < skyEnd) {
+    const uint32_t h = hash32((uint32_t)slice * 7919u + (uint32_t)x);
+    const int wy = skyline + 2 + (int)((h >> 4) % (uint32_t)imax(sSkyline[slice] - 2, 1));
+    if ((h & 7) < 3 && wy < skyEnd) gfx_fb[wy * SCR_W + x] = blend565(rgb(255, 210, 120), sSkylineCol, (uint32_t)(lighting.night * 26.0f));
+  }
+
+  // Stars at night, fixed in the sky: one chance per sliver of compass bearing
+  if (lighting.night > 0.3f) {
+    const uint32_t h = hash32((uint32_t)(az * (2048.0f / TWO_PI_F)) * 2654435761u + 17u);
+    if ((h & 15) == 0) {
+      const int sy = (int)hz - 14 - (int)((h >> 8) % 110);
+      if (sy >= 0 && sy < skyStop)
+        gfx_fb[sy * SCR_W + x] = blend565(COL_WHITE, sSky[iclamp((int)hz - sy, 0, SKY_ROWS - 1)],
+                                          (uint32_t)(8 + ((h >> 20) & 15) * (lighting.night - 0.3f) * 2.5f));
+    }
+  }
 }
 
 static void HOT drawStreetRow(const Camera& c, int y) {

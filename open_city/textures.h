@@ -38,12 +38,26 @@ extern Tex8 texGround[NUM_GROUND];
 // Fogged ground palettes: groundPal[(g * FOG_LEVELS + fog) * 16 + index]
 extern uint16_t* groundPal;
 
-extern uint16_t fogColor;             // haze at the horizon (also the sky's bottom)
+extern uint16_t fogColor;             // haze at the horizon (also the sky's bottom); set by lighting
 extern uint16_t skyTopColor;
 
 bool tex_init();
 
-// pal shaded by light32 (0..32) and blended towards the fog (fog 0..FOG_LEVELS-1)
-void tex_shadePalette(const uint16_t* pal, int light32, int fog, uint16_t* out);
+// pal lit by the time of day and light32 (a face's own light, 0..32), then
+// blended towards the fog (fog 0..FOG_LEVELS-1). Entries in glowMask (bit i
+// = entry i) glow at night instead of darkening: signs, lit shops.
+void tex_shadePalette(const uint16_t* pal, int light32, int fog, uint16_t* out, uint32_t glowMask = 0);
+
+// Window glass lit from inside at night: 3 kinds (warm lamp, pale, TV blue),
+// each as the 3 glass entries (8..10) of a facade palette, per fog level
+#define NUM_LIT_WIN 3
+#define PAL_GLASS   8
+extern uint16_t texLitWin[NUM_LIT_WIN][FOG_LEVELS][3];
+#define SHOP_GLOW_MASK ((1u << 12) | (1u << 13) | (1u << 15))
+
+// After the light changed: the fogged ground palettes and the lit windows
+void tex_rebuildLit();
+// Waves: rotates the water's tones a few times a second
+void tex_animateWater(float timeSec);
 
 #endif // TEXTURES_H

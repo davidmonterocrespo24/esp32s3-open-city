@@ -4,11 +4,40 @@ An original open-city action game (drive, carjack, shoot) for the ESP32-S3
 handheld. The same handheld runs `esp32s3-arcade-3d` and the owner's MGS and
 SOTN ports. The game uses 2.5D rendering.
 
-**Status:** stages 1 to 3 of the roadmap are done.
+**Status:** stages 1 to 4 of the roadmap are done, except tuning on the device.
 
 - Stage 1: a generated city in 2.5D, and the player walking through it in third person.
 - Stage 2: get into parked cars and drive them, and traffic that keeps to its lanes and turns at junctions.
 - Stage 3: pedestrians, pulling drivers out of cars, a pistol that aims itself, and police with up to three wanted stars, ending in BUSTED or WASTED.
+- Stage 4: a radar and full HUD, a title screen, pause / map / controls screens, car damage, police that pull drivers out, and a city loaded from the microSD card when one is there.
+- A living city:
+  - a day and night cycle;
+  - districts, a harbour and a skyline;
+  - street furniture and traffic lights that traffic obeys;
+  - people drawn from sprites baked from a CC0 animation library.
+
+## Screenshots
+
+These are frames from the PC build (`emulator/open_city_headless`), which draws the same framebuffer pixel for pixel as the handheld. On the ESP32-S3 the game currently runs at about 17–21 fps.
+
+![Driving at sunset](docs/img/driving.gif)
+
+| | |
+|---|---|
+| ![Title](docs/img/title.png) | ![Walking](docs/img/walk.png) |
+| Title screen, over a camera following traffic | On foot: street lamps, trees, a phone booth, traffic lights |
+| ![Park](docs/img/park.png) | ![Driving](docs/img/drive.png) |
+| A park at noon | Driving downtown |
+| ![Harbour](docs/img/harbour.png) | ![Skyline](docs/img/skyline.png) |
+| The harbour at sunset | Docks, downtown towers and the skyline |
+| ![Night](docs/img/night.png) | ![Night driving](docs/img/night_drive.png) |
+| Night: lamps, lit windows, a red light | Headlights at night |
+| ![Shooting](docs/img/shoot.png) | ![Carjacking](docs/img/carjack.png) |
+| The pistol aims itself | Pulling a driver out |
+| ![Police](docs/img/police.png) | ![Pause](docs/img/pause.png) |
+| Two stars: the officers get out | Pause menu |
+| ![Map](docs/img/map.png) | |
+| City map | |
 
 **Docs:**
 
@@ -16,6 +45,13 @@ SOTN ports. The game uses 2.5D rendering.
 - [docs/stage-1-engine.md](docs/stage-1-engine.md) covers the engine as built: city grid, column raycaster, street rows, camera and player.
 - [docs/stage-2-cars.md](docs/stage-2-cars.md) covers cars: physics, traffic AI, the 3D car renderer and hiding cars behind buildings.
 - [docs/stage-3-crime.md](docs/stage-3-crime.md) covers pedestrians, the pistol, carjacking, and the police and wanted level.
+- [docs/stage-4-hud-menus-card.md](docs/stage-4-hud-menus-card.md) covers the HUD and radar, the screens, the city file on the microSD card, and car damage and arrests.
+- [docs/city-life.md](docs/city-life.md) covers the time of day, districts, street furniture, traffic lights, and the sprite baker for people.
+
+## Credits
+
+- People: animations and mannequin from the [Universal Animation Library](https://opengameart.org/content/universal-animation-library) by Quaternius (CC0). They are baked into sprites by `tools/bake_people.py`.
+- glTF loading in the baker: [cgltf](https://github.com/jkuhlmann/cgltf) (MIT).
 
 ## Layout
 
@@ -55,5 +91,8 @@ make headless   # open_city_headless (any C++17 g++)
 | X | B | shoot | brake, then reverse |
 | E | TRIANGLE | get in a car (pulls the driver out of traffic) | get out (below 9 km/h) |
 | Q | L1 | lock on to the target | handbrake |
-| Enter | START | pause | pause |
+| Enter | START | pause menu (start game on the title) | pause menu |
+| Tab | SELECT | city map | city map |
+| C | CROSS | menus: choose | menus: choose |
+| Esc | CIRCLE | menus: back | menus: back |
 | F12 | — | screenshot | screenshot |

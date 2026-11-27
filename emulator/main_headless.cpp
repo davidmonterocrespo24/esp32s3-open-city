@@ -10,12 +10,17 @@
 //                   before frame 0 (camera snapped behind)
 //   --every N       save every Nth frame
 //   --heat H        start with wanted heat H (1.5 = one star, 6 two, 12 three)
+//   --title         stay on the title screen (default: straight into play)
+//   --hour H        time of day (0..24) at the start
+//   --police X:Y:H  a crewed police car at (X, Y), heading H degrees (screenshots)
 //   --peds          print where everyone on foot is at the start
 //   --map           also write city_map.ppm: one pixel per cell, buildings
 //                   shaded by height, the player's start in red
 //   --trails        write trails.ppm: the map at 4 px per cell with the path
 //                   of every car over the run (one colour per car, parked
 //                   cars white), and print traffic speed / stuck counts
+//   --export-city F write the city to file F (copy it to sd/opencity/city.bin
+//                   for the emulator, or /opencity/city.bin on the microSD card)
 //
 // Frames are written as frame_NNNN.ppm. The run ends with the player's
 // position and the average host time per frame. Everything is seeded, so
@@ -104,7 +109,7 @@ static void writePPM(const std::string& path) {
 static void writeMap(const std::string& path) {
   static const unsigned char kGround[NUM_GROUND][3] = {
     { 70, 70, 75 }, { 90, 90, 80 }, { 90, 90, 80 }, { 200, 200, 200 }, { 200, 200, 200 },
-    { 165, 160, 150 }, { 70, 130, 50 }, { 200, 185, 150 }, { 180, 160, 120 } };
+    { 165, 160, 150 }, { 70, 130, 50 }, { 200, 185, 150 }, { 180, 160, 120 }, { 34, 70, 104 } };
   FILE* f = fopen(path.c_str(), "wb");
   if (!f) { fprintf(stderr, "cannot write %s\n", path.c_str()); return; }
   fprintf(f, "P6\n%d %d\n255\n", MAP_W, MAP_H);
@@ -161,7 +166,10 @@ int main(int argc, char** argv) {
   std::string out = argc > 1 ? argv[1] : ".";
   int frames = argc > 2 ? atoi(argv[2]) : 90;
   int everyN = 0;
-  bool place = false, map = false, trails = false, peds = false;
+  bool place = false, map = false, trails = false, peds = false, title = false;
+  std::string exportCity;
+  float hour = -1.0f;
+  std::vector<std::string> policeAt;
   float heat = -1.0f;
   float px = 0, py = 0, ph = 0;
   std::vector<InSpec> inputs;
@@ -171,6 +179,10 @@ int main(int argc, char** argv) {
     if (a == "--every" && i + 1 < argc) everyN = atoi(argv[++i]);
     else if (a == "--map") map = true;
     else if (a == "--trails") trails = true;
+    else if (a == "--title") title = true;
+    else if (a == "--hour" && i + 1 < argc) hour = (float)atof(argv[++i]);
+    else if (a == "--police" && i + 1 < argc) policeAt.push_back(argv[++i]);
+    else if (a == "--export-city" && i + 1 < argc) exportCity = argv[++i];
     else if (a == "--peds") peds = true;
     else if (a == "--heat" && i + 1 < argc) heat = (float)atof(argv[++i]);
     else if (a == "--place" && i + 1 < argc) {
@@ -187,6 +199,22 @@ int main(int argc, char** argv) {
   }
 
   setup();
+  if (!title) game_debugStartPlay();
+  if (hour >= 0.0f) game_debugSetHour(hour);
+  for (auto& p : policeAt) {
+    float x, y, h;
+    if (sscanf(p.c_str(), "%f:%f:%f", &x, &y, &h) == 3) game_debugPolice(x, y, h * 3.14159265f / 180.0f);
+  }
+  if (!exportCity.empty()) {
+    std::vector<uint8_t> buf(CITY_FILE_SIZE);
+    const size_t n = city_export(buf.data(), buf.size());
+    FILE* f = fopen(exportCity.c_str(), "wb");
+    if (f && n) {
+      fwrite(buf.data(), 1, n, f);
+      printf("city written to %s (%u B)\n", exportCity.c_str(), (unsigned)n);
+    }
+    if (f) fclose(f);
+  }
   if (place) game_debugPlacePlayer(px, py, ph * 3.14159265f / 180.0f);
   if (map) writeMap(out + "/city_map.ppm");
   if (heat >= 0.0f) game_debugSetHeat(heat);

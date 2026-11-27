@@ -69,6 +69,19 @@ void plat_init() {}
 void plat_status(float, float, float) {}
 void plat_log_iram(const char*, const void*) {}
 
+// The "microSD card" of the PC builds: sd/opencity/<name> under the current folder
+bool plat_readCard(const char* name, void* data, size_t cap, size_t* got) {
+  if (got) *got = 0;
+  std::string path = std::string("sd/opencity/") + name;
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f) return false;
+  size_t n = fread(data, 1, cap, f);
+  fclose(f);
+  if (got) *got = n;
+  printf("sd: read %s (%u B)\n", path.c_str(), (unsigned)n);
+  return n > 0;
+}
+
 bool        g_emuSaveEnabled = true;
 std::string g_emuSavePath = "open_city_save.bin";
 

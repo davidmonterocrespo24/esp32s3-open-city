@@ -27,7 +27,7 @@ void police_setHeat(float heat);        // harness hook
 
 void police_update(float dt, const Camera& cam);
 // Controls for a police car (called by vehicles_update)
-CarControls police_drive(Vehicle& v, int self);
+CarControls police_drive(Vehicle& v, int self, float dt);
 
 GameOver police_gameOver();
 float police_gameOverTime();             // seconds since busted / wasted

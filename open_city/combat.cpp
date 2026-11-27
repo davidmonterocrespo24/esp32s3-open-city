@@ -12,6 +12,7 @@
 #include "peds.h"
 #include "player.h"
 #include "police.h"
+#include "vehicles.h"
 
 float playerHealth = 100.0f;
 
@@ -37,14 +38,15 @@ bool combat_los(float x0, float y0, float x1, float y1) {
 // ═══════════════════════════════════════════════════════════════
 //  EFFECTS
 // ═══════════════════════════════════════════════════════════════
-enum FxType : uint8_t { FX_NONE = 0, FX_TRACER, FX_FLASH, FX_BLOOD, FX_SPARK };
+enum FxType : uint8_t { FX_NONE = 0, FX_TRACER, FX_FLASH, FX_BLOOD, FX_SPARK, FX_SMOKE, FX_DARK_SMOKE, FX_FIRE };
 struct Fx { FxType type; float t, life; float x, y, h, x2, y2, h2; };
-static Fx sFx[24];
+#define MAX_FX 64
+static Fx sFx[MAX_FX];
 
 static void addFx(FxType type, float life, float x, float y, float h, float x2 = 0, float y2 = 0, float h2 = 0) {
   int slot = 0;
   float oldest = -1.0f;
-  for (int i = 0; i < 24; i++) {
+  for (int i = 0; i < MAX_FX; i++) {
     if (sFx[i].type == FX_NONE) { slot = i; break; }
     if (sFx[i].t > oldest) { oldest = sFx[i].t; slot = i; }
   }
@@ -60,7 +62,7 @@ void combat_shotFx(float gx, float gy, float gh, float hx, float hy, float hh, b
 }
 
 void combat_updateFx(float dt) {
-  for (int i = 0; i < 24; i++) {
+  for (int i = 0; i < MAX_FX; i++) {
     Fx& f = sFx[i];
     if (f.type == FX_NONE) continue;
     f.t += dt;
@@ -78,7 +80,7 @@ static bool fxPoint(const Camera& c, float x, float y, float h, float& sx, float
 }
 
 void combat_drawFx(const Camera& c) {
-  for (int i = 0; i < 24; i++) {
+  for (int i = 0; i < MAX_FX; i++) {
     const Fx& f = sFx[i];
     if (f.type == FX_NONE) continue;
     const float k = 1.0f - f.t / f.life;
@@ -103,6 +105,21 @@ void combat_drawFx(const Camera& c) {
         break;
       case FX_SPARK:
         gfx_glow((int)sx, (int)sy, imax(2, (int)(0.15f * ppm)), rgb(255, 210, 120), (int)(30 * k));
+        break;
+      case FX_SMOKE:
+      case FX_DARK_SMOKE: {
+        // a puff that rises (fxPoint used its start height: re-project as it rises)
+        const float age = f.t / f.life;
+        if (!camera_project(c, f.x + f.x2 * f.t, f.y + f.y2 * f.t, f.h + 0.9f * f.t, sx, sy, d)) break;
+        const int r = imax(2, (int)((0.25f + 0.7f * age) * c.focal / d));
+        const bool dark = f.type == FX_DARK_SMOKE;
+        gfx_fillEllipse((int)sx, (int)sy, r, r * 4 / 5 + 1, dark ? rgb(40, 40, 42) : rgb(170, 170, 168),
+                        GFX_BLEND, (int)((dark ? 16 : 11) * k));
+        break;
+      }
+      case FX_FIRE:
+        gfx_glow((int)sx, (int)sy, imax(2, (int)(0.45f * ppm)), rgb(255, 120, 20), (int)(30 * k));
+        gfx_glow((int)sx, (int)sy, imax(1, (int)(0.2f * ppm)), rgb(255, 230, 120), (int)(30 * k));
         break;
       default: break;
     }
@@ -169,6 +186,39 @@ void combat_playerUpdate(bool fire, bool lock, float dt) {
   police_addCrime(0.25f);
 }
 
+void combat_shootAtPlayer(float gx, float gy, float gh, float dist) {
+  const bool driving = player.mode == PM_CAR;
+  const bool hit = rndF() < 0.55f - dist * 0.025f;
+  float tx = player.x, ty = player.y, th = driving ? 1.0f : 1.2f;
+  if (!hit) { tx += (rndF() - 0.5f) * 1.6f; ty += (rndF() - 0.5f) * 1.6f; th += (rndF() - 0.5f) * 0.8f; }
+  combat_shotFx(gx, gy, gh, tx, ty, th, hit && !driving);
+  if (hit) {
+    combat_damagePlayer(driving ? 3.0f : 6.0f);
+    if (driving) vehicles_damage(player.car, 5.0f);
+  }
+  peds_scare(gx, gy, 20.0f);
+}
+
+void combat_carSmoke(float dt) {
+  static float acc = 0.0f;
+  acc += dt;
+  if (acc < 0.1f) return;                       // ten puffs a second at most per car
+  acc = 0.0f;
+  for (int i = 0; i < numVehicles; i++) {
+    const Vehicle& v = vehicles[i];
+    if (v.role == VR_NONE || v.health >= 50.0f) continue;
+    const float dx = v.x - player.x, dy = v.y - player.y;
+    if (dx * dx + dy * dy > 70.0f * 70.0f) continue;
+    if (v.health >= 25.0f && rndF() < 0.5f) continue;   // light damage: fewer puffs
+    // from under the bonnet, drifting back with the car's motion
+    const float fx = cosf(v.heading), fy = sinf(v.heading);
+    const float hx = v.x + fx * 1.6f, hy = v.y + fy * 1.6f;
+    addFx(v.health < 25.0f ? FX_DARK_SMOKE : FX_SMOKE, 1.3f, hx, hy, 1.1f,
+          -v.vx * 0.3f + (rndF() - 0.5f) * 0.4f, -v.vy * 0.3f + (rndF() - 0.5f) * 0.4f, 0.0f);
+    if (v.health <= 0.0f) addFx(FX_FIRE, 0.15f, hx, hy, 1.05f);
+  }
+}
+
 bool combat_playerAiming() { return player.mode == PM_FOOT && (sLock || sAimTimer > 0.0f); }
 int combat_target() { return sTarget; }
 
@@ -182,7 +232,7 @@ float combat_hurtFlash() { return sHurt; }
 
 void combat_reset() {
   playerHealth = 100.0f;
-  for (int i = 0; i < 24; i++) sFx[i].type = FX_NONE;
+  for (int i = 0; i < MAX_FX; i++) sFx[i].type = FX_NONE;
   sTarget = -1;
   sHurt = 0.0f;
   sCooldown = sAimTimer = 0.0f;

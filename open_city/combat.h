@@ -26,6 +26,13 @@ bool combat_playerAiming();     // arm raised (lock held or just fired)
 int  combat_target();           // peds[] index the pistol aims at, -1 none
 
 void combat_damagePlayer(float amount);
+
+// An officer's shot from (gx, gy, gh) at the player, dist metres away:
+// may hit (the player, and their car while driving), with all the effects
+void combat_shootAtPlayer(float gx, float gy, float gh, float dist);
+
+// Smoke from damaged cars, fire from dead ones (call once a frame)
+void combat_carSmoke(float dt);
 float combat_hurtFlash();       // 0..1 red flash after taking damage
 
 void combat_updateFx(float dt);

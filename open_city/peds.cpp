@@ -16,6 +16,7 @@
 #include "vehicles.h"
 #include "combat.h"
 #include "police.h"
+#include "props.h"
 
 Ped peds[MAX_PEDS];
 
@@ -47,6 +48,7 @@ static void makeLooks() {
     sLooks[i].shirt = PICK(kShirt, h >> 8);
     sLooks[i].pants = PICK(kPants, h >> 14);
     sLooks[i].shoes = PICK(kShoes, h >> 20);
+    sLooks[i].sleeve = (h >> 24) & 1 ? sLooks[i].shirt : sLooks[i].skin;   // long or short sleeves
   }
 #undef PICK
   sCopLook.skin = rgb(214, 168, 128);
@@ -54,6 +56,7 @@ static void makeLooks() {
   sCopLook.shirt = rgb(44, 66, 128);
   sCopLook.pants = rgb(26, 32, 60);
   sCopLook.shoes = rgb(20, 20, 20);
+  sCopLook.sleeve = sCopLook.shirt;
 }
 
 const PersonLook& peds_look(const Ped& p) {
@@ -121,8 +124,8 @@ static void nearestRing(Ped& p) {
 // ═══════════════════════════════════════════════════════════════
 static bool pedBlocked(float x, float y) {
   const float r = 0.3f;
-  return city_solidAt(x - r, y - r) || city_solidAt(x + r, y - r) ||
-         city_solidAt(x - r, y + r) || city_solidAt(x + r, y + r);
+  return city_blockedAt(x - r, y - r) || city_blockedAt(x + r, y - r) ||
+         city_blockedAt(x - r, y + r) || city_blockedAt(x + r, y + r) || props_blocked(x, y, r);
 }
 
 static void animate(Ped& p, float dt) {
@@ -170,7 +173,7 @@ static void resetPed(Ped& p, PedRole role, PedState state) {
   p.health = 1;
   p.look = (uint8_t)(rnd() % NUM_LOOKS);
   p.aiming = false;
-  p.inset = 0.7f + rndF() * 2.6f;
+  p.inset = 1.5f + rndF() * 1.5f;        // behind the lamps and street trees, in front of the booths
   p.dir = (rnd() & 1) ? 1 : -1;
 }
 
@@ -283,31 +286,32 @@ void peds_hit(int i, float fromX, float fromY, bool byPlayer) {
 //  UPDATE
 // ═══════════════════════════════════════════════════════════════
 static void copUpdate(Ped& p, float dt) {
-  const float dx = player.x - p.x, dy = player.y - p.y, d = sqrtf(dx * dx + dy * dy);
+  // At a player in a car, aim for the driver's door: that is where the arrest happens
+  float gx = player.x, gy = player.y;
+  const bool driving = player.mode == PM_CAR;
+  if (driving) vehicles_doorPoint(vehicles[player.car], -1, gx, gy);
+  const float dx = gx - p.x, dy = gy - p.y, d = sqrtf(dx * dx + dy * dy);
   const float toward = atan2f(dy, dx);
   p.aiming = false;
   if (police_gameOver() != GO_NONE) { p.speed = 0.0f; return; }
   const bool los = d < 30.0f && combat_los(p.x, p.y, player.x, player.y);
-  if (d > 11.0f || !los) {
-    moveFree(p, toward, 4.8f, dt);                    // run at them
+  const bool carSlow = driving && fabsf(vehicles[player.car].speed) < 2.5f;
+  if (d > 11.0f || !los || (carSlow && d > 0.8f)) {
+    moveFree(p, toward, 4.8f, dt);                   // run at them (to the door of a slow car)
     return;
   }
   // In range: face the player and shoot; walk in for the arrest when close
   p.speed = 0.0f;
-  if (d < 4.0f && d > 1.0f && player.mode == PM_FOOT) moveFree(p, toward, 1.8f, dt);
+  if (!driving && d < 4.0f && d > 1.0f) moveFree(p, toward, 1.8f, dt);
   p.heading += angleDelta(p.heading, toward) * approachK(12.0f, dt);
+  if (carSlow) return;                               // at the door: hands, not guns
   p.aiming = true;
   p.timer -= dt;
   if (p.timer > 0.0f) return;
   p.timer = 0.9f + rndF() * 0.5f;
   const float hx = cosf(p.heading), hy = sinf(p.heading);
-  const float gx = p.x + hx * 0.66f - hy * 0.26f, gy = p.y + hy * 0.66f + hx * 0.26f;
-  const bool hit = rndF() < 0.55f - d * 0.025f;
-  float tx = player.x, ty = player.y, th = player.mode == PM_FOOT ? 1.2f : 1.0f;
-  if (!hit) { tx += (rndF() - 0.5f) * 1.6f; ty += (rndF() - 0.5f) * 1.6f; th += (rndF() - 0.5f) * 0.8f; }
-  combat_shotFx(gx, gy, 1.42f, tx, ty, th, hit && player.mode == PM_FOOT);
-  if (hit) combat_damagePlayer(player.mode == PM_FOOT ? 6.0f : 3.0f);
-  peds_scare(p.x, p.y, 20.0f);
+  combat_shootAtPlayer(p.x + hx * 0.66f - hy * 0.26f, p.y + hy * 0.66f + hx * 0.26f, 1.42f,
+                       sqrtf((player.x - p.x) * (player.x - p.x) + (player.y - p.y) * (player.y - p.y)));
 }
 
 void peds_update(float dt, const Camera& cam) {

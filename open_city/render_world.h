@@ -36,6 +36,7 @@ void camera_set(Camera& c, float x, float y, float yaw, float height, float hori
 
 void render_init();
 void render_world(const Camera& c);
+void render_rebuildSky();          // after the light changed (lighting.cpp)
 
 // After render_world: 1 / depth of the nearest building face in each column
 // (0 = none). A face covers everything behind it below its top, and every

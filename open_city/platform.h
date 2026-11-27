@@ -69,4 +69,14 @@ void  plat_status(float fps, float frameMs, float lcdFps);
 // "iram: <name> yes" or "iram: <name> NO (flash)"; nothing on the PC).
 void  plat_log_iram(const char* name, const void* fn);
 
+// ---- additions (open city) ----
+// Read a whole data file from the microSD card's /opencity folder into
+// data (at most cap bytes); *got = bytes read. False when there is no
+// card or no such file.
+//   ESP32 : the card shares SPI2 with the panel. It is mounted, read and
+//           unmounted at once, so call it at boot, after display_init()
+//           (the bus exists) and before the first frame goes out.
+//   PC    : the file sd/opencity/<name> under the current folder.
+bool  plat_readCard(const char* name, void* data, size_t cap, size_t* got);
+
 #endif // PLATFORM_H

@@ -47,6 +47,8 @@ struct Vehicle {
   uint16_t paint;
   bool braking;
   bool crew;              // police: officers still inside (an empty police car can be taken)
+  float health;           // 0..100: smokes below 50, weak below 25, engine dead at 0
+  float gunTimer;         // police: to the next shot from the window
   // traffic AI
   Lane lane, nextLane;
   bool turnPending;       // following `turn` into nextLane
@@ -88,9 +90,18 @@ void vehicles_doorPoint(const Vehicle& v, int side, float& x, float& y);
 // A police car on a lane between minD and maxD from (x, y); index or -1
 int vehicles_spawnPolice(float x, float y, float minD, float maxD);
 void vehicles_remove(int i);
+int  vehicles_debugPlacePolice(float x, float y, float heading);   // harness: a crewed police car here
+
+// Traffic lights: 0 green, 1 amber, 2 red for traffic along `axis` (0 east-
+// west, 1 north-south) at junction (jx, jy). A 24 s cycle per junction,
+// offset junction by junction, with a moment of red both ways.
+int vehicles_lightState(int jx, int jy, int axis);
 
 // Drive the streets towards (gx, gy) at `cruise`, without giving way
 CarControls vehicles_laneDrive(Vehicle& v, int self, float gx, float gy, float cruise);
+
+// Crash damage (walls and other cars do it themselves)
+void vehicles_damage(int i, float amount);
 
 // Where the driver steps out (a free spot beside the car); false if none
 bool vehicles_exitPoint(const Vehicle& v, float& x, float& y);

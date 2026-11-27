@@ -23,6 +23,7 @@
 #include "config.h"
 #include "mathutil.h"
 #include "textures.h"
+#include "lighting.h"
 #include "car2_mesh.h"
 #include "car2_texture.h"
 #include <math.h>
@@ -459,7 +460,8 @@ void car_draw(const Camera& c, const CarDraw& d) {
     float l = 1.0f / sqrtf(Lx * Lx + Ly * Ly + Lz * Lz);
     Lx *= l; Ly *= l; Lz *= l;
   }
-  const float lc[3] = { 0.80f, 0.77f, 0.70f }, am[3] = { 0.40f, 0.42f, 0.48f };
+  const float tr = lighting.tintR, tg = lighting.tintG, tb = lighting.tintB;
+  const float lc[3] = { 0.80f * tr, 0.77f * tg, 0.70f * tb }, am[3] = { 0.40f * tr, 0.42f * tg, 0.48f * tb };
   const float keep = 1.0f - fog;
   int fr, fg, fb, er, eg, eb;
   unpack565(fogColor, fr, fg, fb);
@@ -547,20 +549,48 @@ void car_draw(const Camera& c, const CarDraw& d) {
     }
   }
 
-  // ---- brake lights ----
-  if (d.brake) {
+  // ---- tail / brake lights ----
+  if (d.brake || d.lights) {
     float nx, ny, nz;
     mul(M, 0, 0, -1, nx, ny, nz);
     if (nz <= 0.1f * CAR_SCALE) {                 // only when the rear faces the camera
+      const float base = d.brake ? 1.0f : 0.55f;
       for (int s = -1; s <= 1; s += 2) {
         float sx, sy, dz;
         if (!projectPt(c, xf[PART_BODY], 0.85f * s, 1.22f, -3.24f, sx, sy, dz)) continue;
         int x = (int)sx;
         if (x < 0 || x >= SCR_W || renderColIZ[x] > 1.0f / dz) continue;
-        int r = imax(2, (int)(F / dz * CAR_SCALE * 0.75f));
-        int strength = (int)(30 * (1.0f - fog * 0.6f));
+        int r = imax(2, (int)(F / dz * CAR_SCALE * (d.brake ? 0.75f : 0.5f)));
+        int strength = (int)(30 * base * (1.0f - fog * 0.6f));
         gfx_glow(x, (int)sy, r, COL_RED, strength);
         gfx_glow(x, (int)sy, r / 3 + 1, rgb(255, 160, 120), strength);
+      }
+    }
+  }
+
+  // ---- headlights: a pool of light on the street ahead, and the lamps ----
+  if (d.lights) {
+    const float hx = cosf(d.heading), hy = sinf(d.heading);
+    float sx, sy, dz;
+    if (camera_project(c, d.x + hx * 7.0f, d.y + hy * 7.0f, 0.0f, sx, sy, dz)) {
+      const int x = (int)sx;
+      if (x >= 0 && x < SCR_W && renderColIZ[x] <= 1.0f / dz) {
+        const float ppm = F / dz;
+        const int a = (int)(7 * lighting.night * (1.0f - fog));
+        const float slant = c.height / dz;          // a disc on the street, foreshortened
+        gfx_fillEllipse(x, (int)sy, (int)(3.2f * ppm), (int)(3.2f * slant * ppm) + 1, rgb(255, 236, 190), GFX_ADD, a);
+        gfx_fillEllipse(x, (int)sy, (int)(2.0f * ppm), (int)(2.0f * slant * ppm) + 1, rgb(255, 236, 190), GFX_ADD, a);
+      }
+    }
+    float nx, ny, nz;
+    mul(M, 0, 0, 1, nx, ny, nz);
+    if (nz <= 0.1f * CAR_SCALE) {                 // the front faces the camera
+      for (int s = -1; s <= 1; s += 2) {
+        if (!projectPt(c, xf[PART_BODY], 0.78f * s, 0.85f, 3.2f, sx, sy, dz)) continue;
+        const int x = (int)sx;
+        if (x < 0 || x >= SCR_W || renderColIZ[x] > 1.0f / dz) continue;
+        const int r = imax(2, (int)(F / dz * CAR_SCALE * 0.9f));
+        gfx_glow(x, (int)sy, r, rgb(255, 240, 200), (int)(32 * (1.0f - fog * 0.6f)));
       }
     }
   }
