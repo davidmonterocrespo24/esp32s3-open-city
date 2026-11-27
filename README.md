@@ -1,18 +1,8 @@
 # Open City (working title) — ESP32-S3
 
 An original open-city action game (drive, carjack, shoot) for the ESP32-S3
-handheld. The game uses 2.5D rendering.
-
-The same handheld runs the owner's MGS and SOTN ports and
-[**ARCADE 3D**](https://github.com/davidmonterocrespo24/esp32s3-arcade-3d), a
-pseudo-3D racer that you can also
-[**play in the browser on Velxio**](https://velxio.dev/example/xiao-arcade-3d),
-with no hardware:
-
-[![ARCADE 3D running in the Velxio simulator](docs/img/arcade-3d-velxio.webp)](https://velxio.dev/example/xiao-arcade-3d)
-
-*ARCADE 3D in Velxio: the code, the handheld's circuit, and the game racing on
-the simulated ILI9341 panel.*
+handheld. The same handheld runs `esp32s3-arcade-3d` and the owner's MGS and
+SOTN ports. The game uses 2.5D rendering.
 
 **Status:** stages 1 to 4 of the roadmap are done, except tuning on the device.
 
