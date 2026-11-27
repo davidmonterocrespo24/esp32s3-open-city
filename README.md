@@ -18,9 +18,18 @@ SOTN ports. The game uses 2.5D rendering.
 
 ## On the real handheld
 
-![Open City running on the ESP32-S3 handheld](docs/video/open-city-handheld.gif)
+<table>
+  <tr>
+    <td><img src="docs/video/open-city-handheld.gif" alt="Open City on the handheld: getting into a car and driving off"></td>
+    <td><img src="docs/video/open-city-handheld-police.gif" alt="Open City on the handheld: the police catch the player"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Into a car</b> and through the city</td>
+    <td align="center"><b>The police</b> catch up at night</td>
+  </tr>
+</table>
 
-Filmed on the handheld: XIAO ESP32-S3 Sense, an ILI9341 panel, a stick and buttons. Watch the [full video (1:28, MP4)](docs/video/open-city-handheld.mp4).
+Filmed on the handheld: XIAO ESP32-S3 Sense, an ILI9341 panel, a stick and buttons. The video shows walking, taking a car, driving through the city into the night, the map and a police chase. Watch the [full video (1:28, MP4)](docs/video/open-city-handheld.mp4).
 
 ## Screenshots
 
