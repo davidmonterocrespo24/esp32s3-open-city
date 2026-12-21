@@ -67,6 +67,16 @@ These are frames from the PC build (`emulator/open_city_headless`), which draws 
 
 - People: animations and mannequin from the [Universal Animation Library](https://opengameart.org/content/universal-animation-library) by Quaternius (CC0). They are baked into sprites by `tools/bake_people.py`.
 - glTF loading in the baker: [cgltf](https://github.com/jkuhlmann/cgltf) (MIT).
+- Car: the model in `assets/Car2.obj` is by GGBot ([ggbot.net](https://ggbot.net)).
+
+## License
+
+The code is under the [MIT License](LICENSE).
+
+Third-party parts keep their own licenses:
+
+- `tools/sprite_baker/cgltf.h` is cgltf, under the MIT License (the notice is at the end of the file).
+- The people sprites in `open_city/person_sprites.h` are baked from Quaternius's Universal Animation Library (CC0).
 
 ## Layout
 
